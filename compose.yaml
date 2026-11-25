@@ -1,0 +1,113 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: supportbot-ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: supportbot-postgres
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-supportbot}
+      POSTGRES_USER: ${POSTGRES_USER:-supportbot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U supportbot -d supportbot"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    container_name: supportbot-redis
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: ./supportbot-backend
+    container_name: supportbot-api
+    command: ["/bin/api"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: ./supportbot-backend/.env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-supportbot}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-supportbot}?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      OLLAMA_URL: http://ollama:11434
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: ./supportbot-backend
+    container_name: supportbot-worker
+    command: ["/bin/worker"]
+    env_file: ./supportbot-backend/.env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-supportbot}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-supportbot}?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      OLLAMA_URL: http://ollama:11434
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    restart: unless-stopped
+
+  migrate:
+    image: migrate/migrate:v4.18.3
+    profiles: ["tools"]
+    working_dir: /workspace
+    volumes:
+      - ./supportbot-backend/db/migrations:/migrations:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/migrate"]
+    command: ["-path", "/migrations", "-database", "postgres://${POSTGRES_USER:-supportbot}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-supportbot}?sslmode=disable", "up"]
+
+networks:
+  default:
+    name: supportbot
+
+volumes:
+  ollama_data:
+  postgres_data:
+  redis_data:
+  uploads_data:
