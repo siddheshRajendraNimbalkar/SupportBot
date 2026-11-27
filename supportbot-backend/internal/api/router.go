@@ -18,6 +18,7 @@ import (
 
 func NewRouter(
 	chatHandler *handlers.ChatHandler,
+	voiceHandler *handlers.VoiceHandler,
 	apiKeyAuth *middleware.APIKeyAuth,
 	limiter *ratelimit.RedisLimiter,
 	adminAuth *middleware.AdminAuth,
@@ -51,6 +52,8 @@ func NewRouter(
 		middleware.RateLimitMiddleware(limiter),
 		chatHandler.ChatStream,
 	)
+	public.POST("/voice/transcribe", apiKeyAuth.Middleware(), middleware.RateLimitMiddleware(limiter), voiceHandler.Transcribe)
+	public.POST("/voice/speak", apiKeyAuth.Middleware(), middleware.RateLimitMiddleware(limiter), voiceHandler.Speak)
 	public.OPTIONS("/chat",
 		apiKeyAuth.Middleware(),
 		func(c *gin.Context) {
@@ -66,8 +69,11 @@ func NewRouter(
 	if adminAuth != nil && adminHandler != nil {
 		admin := router.Group("/v1/admin", adminAuth.Middleware())
 		admin.POST("/bots", adminHandler.CreateBot)
+		admin.GET("/dashboard/overview", adminHandler.GetDashboardOverview)
 		admin.GET("/bots", adminHandler.ListBots)
 		admin.GET("/bots/:bot_id", adminHandler.GetBot)
+		admin.GET("/bots/:bot_id/stats", adminHandler.GetBotStats)
+		admin.DELETE("/bots/:bot_id/cache", adminHandler.ClearBotCache)
 		admin.PATCH("/bots/:bot_id", adminHandler.UpdateBot)
 		admin.DELETE("/bots/:bot_id", adminHandler.DeleteBot)
 		admin.GET("/bots/:bot_id/config", adminHandler.GetBotConfig)
@@ -129,44 +135,62 @@ func newRequestID() string {
 	return hex.EncodeToString(bytes)
 }
 
-
 func corsMiddleware(allowedOrigins []string) gin.HandlerFunc {
-    return func(c *gin.Context) {
-        origin := strings.TrimSpace(c.GetHeader("Origin"))
+	return func(c *gin.Context) {
+		origin := strings.TrimSpace(c.GetHeader("Origin"))
+		isPublicBotRoute := strings.HasPrefix(c.Request.URL.Path, "/v1/bots/")
 
-        if origin != "" {
-            allowed := false
+		// Public bot routes validate real requests against the API key's own
+		// allowed-origin list in APIKeyAuth. Let browsers preflight these routes
+		// before that middleware runs; the preflight itself carries no API key.
+		if isPublicBotRoute {
+			if origin != "" {
+				c.Header("Access-Control-Allow-Origin", origin)
+				c.Header("Vary", "Origin")
+				c.Header("Access-Control-Allow-Headers", "Content-Type, X-API-Key")
+				c.Header("Access-Control-Allow-Methods", "POST, OPTIONS")
+			}
+			if c.Request.Method == http.MethodOptions {
+				c.AbortWithStatus(http.StatusNoContent)
+				return
+			}
+			c.Next()
+			return
+		}
 
-            for _, o := range allowedOrigins {
-                if strings.TrimRight(strings.TrimSpace(o), "/") ==
-                    strings.TrimRight(origin, "/") {
-                    allowed = true
-                    break
-                }
-            }
+		if origin != "" {
+			allowed := false
 
-            if !allowed {
-                c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-                    "error": "origin_not_allowed",
-                    "origin": origin,
-                })
-                return
-            }
+			for _, o := range allowedOrigins {
+				if strings.TrimRight(strings.TrimSpace(o), "/") ==
+					strings.TrimRight(origin, "/") {
+					allowed = true
+					break
+				}
+			}
 
-            c.Header("Access-Control-Allow-Origin", origin)
-            c.Header("Access-Control-Allow-Credentials", "true")
-            c.Header("Vary", "Origin")
-            c.Header("Access-Control-Allow-Headers",
-                "Authorization, Content-Type, X-API-Key")
-            c.Header("Access-Control-Allow-Methods",
-                "GET, POST, PATCH, PUT, DELETE, OPTIONS")
-        }
+			if !allowed {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
+					"error":  "origin_not_allowed",
+					"origin": origin,
+				})
+				return
+			}
 
-        if c.Request.Method == http.MethodOptions {
-            c.AbortWithStatus(http.StatusNoContent)
-            return
-        }
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Vary", "Origin")
+			c.Header("Access-Control-Allow-Headers",
+				"Authorization, Content-Type, X-API-Key")
+			c.Header("Access-Control-Allow-Methods",
+				"GET, POST, PATCH, PUT, DELETE, OPTIONS")
+		}
 
-        c.Next()
-    }
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+
+		c.Next()
+	}
 }

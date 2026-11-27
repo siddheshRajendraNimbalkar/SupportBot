@@ -257,7 +257,7 @@ go test ./internal/chat -v
 | --- | --- | --- |
 | `SEMANTIC_CACHE_ENABLED` | `true` | Set `false` to bypass the cache entirely. |
 | `SEMANTIC_CACHE_THRESHOLD` | `0.80` | Minimum cosine similarity, greater than 0 and at most 1. Raise it if wrong answers are reused; lower it for more hits. |
-| `SEMANTIC_CACHE_TTL` | `24h` | Maximum age of a served entry. `0` disables expiry. |
+| `SEMANTIC_CACHE_TTL` | `0` | Maximum age of a served entry. `0` disables expiry. |
 
 A cached answer is never used when:
 

@@ -95,7 +95,7 @@ func (s *Service) Handle(ctx context.Context, botID, sessionID, userMessage stri
 		}
 		return reply, nil
 	case IntentSmalltalk:
-		reply := Reply{Reply: "You're welcome.", Type: "answer", Sources: []Source{}, SessionID: sessionID}
+		reply := Reply{Reply: "You're welcome.", Type: "smalltalk", Sources: []Source{}, SessionID: sessionID}
 		if err := s.persist(ctx, bot, botID, sessionID, userMessage, reply, nil); err != nil {
 			return Reply{}, err
 		}
@@ -186,11 +186,11 @@ func (s *Service) HandleStream(ctx context.Context, botID, sessionID, userMessag
 		return singleStream(bot.Greeting, "greeting", nil, sessionID, nil), nil
 	}
 	if intent == IntentSmalltalk {
-		reply := Reply{Reply: "You're welcome.", Type: "answer", Sources: []Source{}, SessionID: sessionID}
+		reply := Reply{Reply: "You're welcome.", Type: "smalltalk", Sources: []Source{}, SessionID: sessionID}
 		if err := s.persist(ctx, bot, botID, sessionID, userMessage, reply, nil); err != nil {
 			return nil, err
 		}
-		return singleStream("You're welcome.", "answer", nil, sessionID, nil), nil
+		return singleStream("You're welcome.", "smalltalk", nil, sessionID, nil), nil
 	}
 	if s.retrieval == nil {
 		return nil, fmt.Errorf("retrieval service is not configured")

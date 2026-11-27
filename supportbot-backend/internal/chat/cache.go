@@ -20,7 +20,8 @@ const (
 	DefaultSemanticCacheThreshold = 0.80
 
 	// DefaultSemanticCacheTTL bounds how long a cached answer may be served.
-	DefaultSemanticCacheTTL = 24 * time.Hour
+	// Zero disables expiry; entries are invalidated by config changes or purges.
+	DefaultSemanticCacheTTL = 0
 
 	// cacheReplyType is the reply type reported (and persisted) for cache hits.
 	cacheReplyType = "cached"

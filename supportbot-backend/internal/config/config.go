@@ -39,6 +39,7 @@ type Config struct {
 	SemanticCacheEnabled   bool
 	SemanticCacheThreshold float64
 	SemanticCacheTTL       time.Duration
+	SarvamAPIKey           string
 }
 
 func loadDotEnv(path string) error {
@@ -83,10 +84,11 @@ func Load() (Config, error) {
 		ChatModel:           strings.TrimSpace(os.Getenv("CHAT_MODEL")),
 		EmbedModel:          strings.TrimSpace(os.Getenv("EMBED_MODEL")),
 		PasetoKey:           strings.TrimSpace(os.Getenv("PASETO_KEY")),
+		SarvamAPIKey:        strings.TrimSpace(os.Getenv("SARVAM_API_KEY")),
 		OllamaTimeout:       60 * time.Second,
 		EmbeddingDimensions: 768,
 		RateLimitPerMinute:  30,
-		APIRequestTimeout:   30 * time.Second,
+		APIRequestTimeout:   120 * time.Second,
 		PASETOTTL:           8 * time.Hour,
 		PASETOIssuer:        "supportbot-admin",
 		AuthCookieSecure:    strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production"),
@@ -96,7 +98,7 @@ func Load() (Config, error) {
 
 		SemanticCacheEnabled:   true,
 		SemanticCacheThreshold: 0.80,
-		SemanticCacheTTL:       24 * time.Hour,
+		SemanticCacheTTL:       0,
 	}
 	if value := strings.TrimSpace(os.Getenv("EMBEDDING_DIMENSIONS")); value != "" {
 		n, err := strconv.Atoi(value)

@@ -104,7 +104,7 @@ func (h *ChatHandler) Chat(c *gin.Context) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 	defer cancel()
 	reply, err := h.orchestrator.Handle(ctx, botID, request.SessionID, request.Message)
 	if err != nil {
@@ -154,7 +154,7 @@ func (h *ChatHandler) ChatStream(c *gin.Context) {
 	}
 	botID := c.Param("bot_id")
 
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 	defer cancel()
 	events, err := h.orchestrator.HandleStream(ctx, botID, request.SessionID, request.Message)
 	if err != nil {

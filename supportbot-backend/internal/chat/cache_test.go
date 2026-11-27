@@ -509,7 +509,7 @@ func TestCacheConfigVersionChangeInvalidates(t *testing.T) {
 
 func TestCacheTTL(t *testing.T) {
 	t.Run("expired entry is ignored and pruned", func(t *testing.T) {
-		h := newHarness() // default TTL 24h
+		h := newHarness(WithTTL(24 * time.Hour))
 		h.store.seed(vecQuery, "Old answer.", testBot().ConfigVersion, 48*time.Hour)
 		if reply := h.ask(t, qOriginal); reply.Type == "cached" {
 			t.Fatal("expired entry was served")

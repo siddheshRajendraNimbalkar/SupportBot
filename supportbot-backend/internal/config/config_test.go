@@ -90,7 +90,7 @@ func TestLoadSemanticCacheDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.SemanticCacheEnabled || cfg.SemanticCacheThreshold != 0.80 || cfg.SemanticCacheTTL != 24*time.Hour {
+	if !cfg.SemanticCacheEnabled || cfg.SemanticCacheThreshold != 0.80 || cfg.SemanticCacheTTL != 0 {
 		t.Fatalf("defaults = %v / %v / %v", cfg.SemanticCacheEnabled, cfg.SemanticCacheThreshold, cfg.SemanticCacheTTL)
 	}
 }

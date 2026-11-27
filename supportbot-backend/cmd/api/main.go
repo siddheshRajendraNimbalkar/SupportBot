@@ -82,6 +82,7 @@ func main() {
 	}
 
 	chatHandler := apihandlers.NewChatHandler(chatOrchestrator)
+	voiceHandler := apihandlers.NewVoiceHandler(cfg.SarvamAPIKey)
 	apiKeyAuth := apimiddleware.NewAPIKeyAuth(repository)
 	limiter := ratelimit.NewRedisLimiter(redisClient, int64(cfg.RateLimitPerMinute), 60)
 	pasetoVerifier, err := auth.NewPasetoVerifier([]byte(cfg.PasetoKey), cfg.PASETOIssuer)
@@ -105,6 +106,7 @@ func main() {
 	)
 	router := apihttp.NewRouter(
 		chatHandler,
+		voiceHandler,
 		apiKeyAuth,
 		limiter,
 		adminAuth,

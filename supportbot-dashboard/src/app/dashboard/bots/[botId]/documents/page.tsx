@@ -37,31 +37,42 @@ export default function DocumentsPage({ params }: { params: Promise<{ botId: str
     return () => window.clearInterval(timer);
   }, [documents, reload]);
 
-  const upload = async (file?: File) => {
-    if (!file || !token) return;
-    const extension = file.name.toLowerCase().split(".").pop();
-    if (!["pdf", "md", "txt"].includes(extension ?? "")) {
-      setNotice("");
-      setError("Only PDF, Markdown, and TXT files are supported.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setNotice("");
-      setError("The upload limit is 5 MB.");
-      return;
-    }
+  const upload = async (files?: FileList | File[]) => {
+    if (!files || !token) return;
+    const queue = Array.from(files);
+    if (!queue.length) return;
     setError("");
-    const form = new FormData();
-    form.append("file", file);
-    try {
-      await apiRequest(`/v1/admin/bots/${botId}/documents`, token, { method: "POST", body: form });
-      setNotice("Document uploaded and registered as pending.");
+    setNotice("");
+    const failures: string[] = [];
+    let uploaded = 0;
+    for (const file of queue) {
+      const extension = file.name.toLowerCase().split(".").pop();
+      if (!["pdf", "md", "txt"].includes(extension ?? "")) {
+        failures.push(`${file.name}: unsupported file type`);
+        continue;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        failures.push(`${file.name}: larger than 5 MB`);
+        continue;
+      }
+      const form = new FormData();
+      form.append("file", file);
+      try {
+        await apiRequest(`/v1/admin/bots/${botId}/documents`, token, { method: "POST", body: form });
+        uploaded++;
+      } catch (err) {
+        failures.push(`${file.name}: ${err instanceof Error ? err.message : "upload failed"}`);
+      }
+    }
+    if (uploaded) {
+      setNotice(`${uploaded} document${uploaded === 1 ? "" : "s"} uploaded and registered as pending.`);
       reload();
-    } catch (err) { setNotice(""); setError(err instanceof Error ? err.message : "Upload failed"); }
+    }
+    if (failures.length) setError(`Some files could not be uploaded: ${failures.join("; ")}`);
   };
 
   const remove = async (documentId: string) => {
-    if (!token || !window.confirm("Delete this document and its chunks?")) return;
+    if (!token || !window.confirm("Delete this document, its chunks, and all cached answers for this bot?")) return;
     try {
       await apiRequest(`/v1/admin/bots/${botId}/documents/${documentId}`, token, { method: "DELETE" });
       setNotice("Document deleted.");
@@ -85,20 +96,21 @@ export default function DocumentsPage({ params }: { params: Promise<{ botId: str
         onDrop={(event) => {
           event.preventDefault();
           setDragging(false);
-          void upload(event.dataTransfer.files?.[0]);
+          void upload(event.dataTransfer.files);
         }}
       >
         <input
           type="file"
           accept=".pdf,.md,.txt"
+          multiple
           onChange={(event) => {
-            void upload(event.target.files?.[0]);
+            void upload(event.target.files ?? undefined);
             event.target.value = "";
           }}
         />
         <span className="drop-icon"><Upload /></span>
         <strong>{documents.length ? "Upload another document" : "Drop a document here"}</strong>
-        <span>or click to choose. PDF, Markdown or TXT · 5 MB maximum · PDF up to 20 pages</span>
+        <span>or click to choose multiple files. PDF, Markdown or TXT · 5 MB per file · PDF up to 20 pages</span>
       </label>
 
       {documents.length ? (

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { Bot } from "@/lib/types";
+import { Bot, BotReplyStats } from "@/lib/types";
 import { Loading, Notice, PageHead, RoundArrow, StatusPill } from "@/components/ui";
 import { PagesArt } from "@/components/icons";
 
@@ -16,11 +16,21 @@ export default function BotDetailPage({ params }: { params: Promise<{ botId: str
   const [bot, setBot] = useState<Bot | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [stats, setStats] = useState<BotReplyStats | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteName, setDeleteName] = useState("");
+  const [clearingCache, setClearingCache] = useState(false);
   useEffect(() => {
     if (!token) return;
     apiRequest<Bot>(`/v1/admin/bots/${botId}`, token)
       .then(setBot)
       .catch((err) => setError(err instanceof Error ? err.message : "Unable to load bot"));
+  }, [token, botId]);
+  useEffect(() => {
+    if (!token) return;
+    apiRequest<BotReplyStats>(`/v1/admin/bots/${botId}/stats`, token)
+      .then(setStats)
+      .catch((err) => setError(err instanceof Error ? err.message : "Unable to load bot reply stats"));
   }, [token, botId]);
   if (error && !bot) return <Notice type="error" message={error} />;
   if (!bot) return <Loading />;
@@ -61,8 +71,57 @@ export default function BotDetailPage({ params }: { params: Promise<{ botId: str
         </Link>
       </div>
 
+      <section className="embed-promo">
+        <div><h2>Put this bot on your website</h2><p>Copy a small widget snippet and add customer support chat to any site.</p></div>
+        <Link className="button primary" href={`/dashboard/bots/${botId}/embed`}>Configure embed</Link>
+      </section>
+
       {notice ? <Notice type="success" message={notice} /> : null}
       {error ? <Notice type="error" message={error} /> : null}
+
+      <section className="bot-insights">
+        <div className="section-heading"><h2>Reply insights</h2><span>Based on saved conversation replies</span></div>
+        <div className="reply-stats">
+          <div className="reply-stat"><strong>{stats?.answered ?? "—"}</strong><span>LLM answers</span></div>
+          <div className="reply-stat"><strong>{stats?.cached ?? "—"}</strong><span>Cached answers</span></div>
+          <div className="reply-stat"><strong>{stats?.fallback ?? "—"}</strong><span>Fallbacks</span></div>
+          <div className="reply-stat"><strong>{stats?.greetings ?? "—"}</strong><span>Greetings</span></div>
+        </div>
+        <div className="unanswered-panel">
+          <h3>Unanswered questions</h3>
+          <p>Fallback replies show where customers asked for information your documents may not cover.</p>
+          {!stats ? <Loading label="Loading reply insights" /> : stats.unanswered_questions.length === 0 ? (
+            <p className="ledger-sub">No fallback questions yet.</p>
+          ) : (
+            <ul className="unanswered-list">
+              {stats.unanswered_questions.map((item, index) => (
+                <li key={`${item.conversation_id}-${index}`}>
+                  <Link href={`/dashboard/bots/${botId}/conversations/${item.conversation_id}`}>{item.question}</Link>
+                  <small>{item.session_id} · {new Date(item.created_at).toLocaleString()}</small>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+
+      <section className="cache-controls">
+        <div><h2>Answer cache</h2><p>Remove saved answers for this bot. New answers will repopulate the cache.</p></div>
+        <button className="button" type="button" disabled={clearingCache} onClick={async () => {
+          if (!token) return;
+          setClearingCache(true);
+          setError("");
+          setNotice("");
+          try {
+            await apiRequest(`/v1/admin/bots/${botId}/cache`, token, { method: "DELETE" });
+            setNotice("Bot cache cleared.");
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Unable to clear the cache");
+          } finally {
+            setClearingCache(false);
+          }
+        }}>{clearingCache ? "Clearing…" : "Clear cache"}</button>
+      </section>
 
       <section className="split">
         <div className="split-copy">
@@ -97,18 +156,26 @@ export default function BotDetailPage({ params }: { params: Promise<{ botId: str
       <section className="split">
         <div className="split-copy">
           <h2>Delete this bot</h2>
-          <p>Removes the bot and its related records. This can’t be undone.</p>
+          <p>Removes the bot and its related records. This can’t be undone. Type the bot name to confirm.</p>
         </div>
         <div>
-          <button className="button danger" type="button" onClick={async () => {
-            if (!token || !window.confirm("Permanently delete this bot and related records?")) return;
-            try {
-              await apiRequest(`/v1/admin/bots/${botId}`, token, { method: "DELETE" });
-              router.push("/dashboard/bots");
-            } catch (err) {
-              setError(err instanceof Error ? err.message : "Unable to delete bot");
-            }
-          }}>Delete bot</button>
+          {!deleteOpen ? <button className="button danger" type="button" onClick={() => setDeleteOpen(true)}>Delete bot</button> : (
+            <div className="delete-confirm panel form">
+              <label>Type <strong>{bot.name}</strong> to confirm<input value={deleteName} onChange={(event) => setDeleteName(event.target.value)} /></label>
+              <div className="action-row">
+                <button className="button" type="button" onClick={() => { setDeleteName(""); setDeleteOpen(false); }}>Cancel</button>
+                <button className="button danger" type="button" disabled={deleteName !== bot.name} onClick={async () => {
+                  if (!token || deleteName !== bot.name) return;
+                  try {
+                    await apiRequest(`/v1/admin/bots/${botId}`, token, { method: "DELETE" });
+                    router.push("/dashboard/bots");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Unable to delete bot");
+                  }
+                }}>Permanently delete</button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
     </div>

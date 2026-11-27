@@ -8,6 +8,13 @@ import { Message } from "@/lib/types";
 import { Loading, Notice, PageHead } from "@/components/ui";
 
 const roleLabel: Record<Message["role"], string> = { user: "Customer", assistant: "Bot", system: "System" };
+const replyTypeLabel: Record<string, string> = {
+  answer: "LLM",
+  cached: "Cached",
+  fallback: "Fallback",
+  greeting: "Greeting",
+  smalltalk: "Small talk",
+};
 
 export default function ConversationDetailPage({ params }: { params: Promise<{ botId: string; conversationId: string }> }) {
   const { botId, conversationId } = use(params);
@@ -41,8 +48,25 @@ export default function ConversationDetailPage({ params }: { params: Promise<{ b
             <div className={`bubble ${message.role}`}>{message.content}</div>
             <div className="msg-meta">
               <b>{roleLabel[message.role] ?? message.role}</b>
+              {message.role === "assistant" && message.reply_type ? (
+                <span className={`reply-badge reply-badge--${message.reply_type}`}>
+                  {replyTypeLabel[message.reply_type] ?? message.reply_type}
+                </span>
+              ) : null}
+              {message.role === "assistant" && message.top_score != null ? (
+                <span className="reply-score">Relevance {Math.round(message.top_score * 100)}%</span>
+              ) : null}
               <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
             </div>
+            {message.role === "assistant" && message.sources?.length ? (
+              <ul className="transcript-sources" aria-label="Answer sources">
+                {message.sources.map((source, index) => (
+                  <li key={`${source.filename}-${source.page_no ?? ""}-${index}`}>
+                    {source.filename}{source.page_no != null ? ` · p.${source.page_no}` : ""}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </article>
         ))}
       </div>

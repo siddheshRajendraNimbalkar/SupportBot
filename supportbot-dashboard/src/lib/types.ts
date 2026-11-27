@@ -37,10 +37,32 @@ export interface Conversation {
   id: string;
   session_id: string;
   created_at: string;
+  preview?: string;
+}
+export interface MessageSource {
+  filename: string;
+  page_no?: number | null;
 }
 export interface Message {
   id: string;
   role: "system" | "user" | "assistant";
   content: string;
   created_at: string;
+  reply_type?: string | null;
+  top_score?: number | null;
+  sources?: MessageSource[];
+}
+export interface BotReplyStats {
+  answered: number;
+  cached: number;
+  fallback: number;
+  greetings: number;
+  unanswered_questions: { question: string; session_id: string; conversation_id: string; created_at: string }[];
+}
+export interface DashboardOverview {
+  bots: Bot[];
+  documents: number;
+  processing_documents: number;
+  api_keys: number;
+  conversations: (Conversation & { bot_id: string; bot_name: string })[];
 }

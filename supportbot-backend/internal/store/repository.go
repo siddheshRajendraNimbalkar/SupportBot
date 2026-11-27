@@ -533,6 +533,138 @@ func (r *Repository) ListConversationsByBot(ctx context.Context, arg generated.L
 	return result, nil
 }
 
+type ConversationPreview struct {
+	ID        pgtype.UUID
+	SessionID string
+	CreatedAt pgtype.Timestamptz
+	Preview   string
+}
+
+func (r *Repository) SearchConversationsByBot(ctx context.Context, botID pgtype.UUID, search string, limit, offset int32) ([]ConversationPreview, int64, error) {
+	rows, err := r.database.Pool().Query(ctx, `
+		SELECT c.id, c.external_session_id, c.created_at,
+		       COALESCE((SELECT m.content FROM messages m
+		                 WHERE m.conversation_id = c.id AND m.role = 'user'
+		                 ORDER BY m.created_at, m.id LIMIT 1), ''),
+	       COUNT(*) OVER ()
+		FROM conversations c
+		WHERE c.bot_id = $1
+		  AND ($2 = '' OR c.external_session_id ILIKE '%' || $2 || '%'
+		       OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id
+		                  AND m.role = 'user' AND m.content ILIKE '%' || $2 || '%'))
+		ORDER BY c.created_at DESC
+		LIMIT $3 OFFSET $4`, botID, search, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("search conversations: %w", err)
+	}
+	defer rows.Close()
+	items := make([]ConversationPreview, 0)
+	var total int64
+	for rows.Next() {
+		var item ConversationPreview
+		if err := rows.Scan(&item.ID, &item.SessionID, &item.CreatedAt, &item.Preview, &total); err != nil {
+			return nil, 0, fmt.Errorf("scan conversation preview: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("read conversation previews: %w", err)
+	}
+	return items, total, nil
+}
+
+type BotReplyStats struct {
+	Answered            int64
+	Cached              int64
+	Fallback            int64
+	Greetings           int64
+	UnansweredQuestions []byte
+}
+
+func (r *Repository) GetBotReplyStats(ctx context.Context, botID pgtype.UUID) (BotReplyStats, error) {
+	var stats BotReplyStats
+	err := r.database.Pool().QueryRow(ctx, `
+		WITH ordered AS (
+			SELECT m.conversation_id, m.role, m.reply_type, m.content, m.created_at, c.external_session_id,
+			       LAG(m.role) OVER (PARTITION BY m.conversation_id ORDER BY m.created_at, m.id) AS previous_role,
+			       LAG(m.content) OVER (PARTITION BY m.conversation_id ORDER BY m.created_at, m.id) AS previous_content
+			FROM messages m JOIN conversations c ON c.id = m.conversation_id
+			WHERE c.bot_id = $1
+		)
+		SELECT
+			COUNT(*) FILTER (WHERE role = 'assistant' AND reply_type = 'answer'),
+			COUNT(*) FILTER (WHERE role = 'assistant' AND reply_type = 'cached'),
+			COUNT(*) FILTER (WHERE role = 'assistant' AND reply_type = 'fallback'),
+			COUNT(*) FILTER (WHERE role = 'assistant' AND reply_type IN ('greeting', 'smalltalk')),
+			COALESCE((SELECT jsonb_agg(jsonb_build_object(
+				'question', question, 'session_id', session_id, 'conversation_id', conversation_id, 'created_at', created_at
+			) ORDER BY created_at DESC) FROM (
+				SELECT previous_content AS question, external_session_id AS session_id, conversation_id, created_at
+				FROM ordered
+				WHERE role = 'assistant' AND reply_type = 'fallback' AND previous_role = 'user'
+				ORDER BY created_at DESC LIMIT 20
+			) unanswered), '[]'::jsonb)
+		FROM ordered`, botID).Scan(&stats.Answered, &stats.Cached, &stats.Fallback, &stats.Greetings, &stats.UnansweredQuestions)
+	if err != nil {
+		return BotReplyStats{}, fmt.Errorf("get bot reply stats: %w", err)
+	}
+	return stats, nil
+}
+
+type DashboardOverview struct {
+	Bots                []byte
+	Documents           int64
+	ProcessingDocuments int64
+	APIKeys             int64
+	Conversations       []byte
+}
+
+func (r *Repository) GetDashboardOverview(ctx context.Context, tenantID pgtype.UUID) (DashboardOverview, error) {
+	var overview DashboardOverview
+	err := r.database.Pool().QueryRow(ctx, `
+		WITH tenant_bots AS (
+			SELECT id, name, description, status, created_at FROM bots WHERE tenant_id = $1
+		), recent AS (
+			SELECT c.id, c.external_session_id, c.created_at, b.id AS bot_id, b.name AS bot_name
+			FROM conversations c JOIN tenant_bots b ON b.id = c.bot_id
+			ORDER BY c.created_at DESC LIMIT 5
+		)
+		SELECT
+			COALESCE((SELECT jsonb_agg(jsonb_build_object(
+				'id', id::text, 'name', name, 'description', description, 'status', status, 'created_at', created_at
+			) ORDER BY created_at DESC) FROM tenant_bots), '[]'::jsonb),
+			(SELECT COUNT(*) FROM documents d JOIN tenant_bots b ON b.id = d.bot_id),
+			(SELECT COUNT(*) FROM documents d JOIN tenant_bots b ON b.id = d.bot_id WHERE d.status IN ('pending', 'processing')),
+			(SELECT COUNT(*) FROM api_keys k JOIN tenant_bots b ON b.id = k.bot_id),
+			COALESCE((SELECT jsonb_agg(jsonb_build_object(
+				'id', id::text, 'session_id', external_session_id, 'created_at', created_at,
+				'bot_id', bot_id::text, 'bot_name', bot_name
+			) ORDER BY created_at DESC) FROM recent), '[]'::jsonb)`, tenantID).
+		Scan(&overview.Bots, &overview.Documents, &overview.ProcessingDocuments, &overview.APIKeys, &overview.Conversations)
+	if err != nil {
+		return DashboardOverview{}, fmt.Errorf("get dashboard overview: %w", err)
+	}
+	return overview, nil
+}
+
+func (r *Repository) ClearQueryCache(ctx context.Context, botID pgtype.UUID) error {
+	tx, err := r.database.Pool().Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin cache clear transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE bot_configs SET version = version + 1, updated_at = NOW() WHERE bot_id = $1`, botID); err != nil {
+		return fmt.Errorf("invalidate bot cache version: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM query_cache WHERE bot_id = $1`, botID); err != nil {
+		return fmt.Errorf("clear query cache: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit cache clear: %w", err)
+	}
+	return nil
+}
+
 func (r *Repository) BotExists(ctx context.Context, botID pgtype.UUID) (bool, error) {
 	_, err := r.queries.GetBotByID(ctx, botID)
 	if err == nil {

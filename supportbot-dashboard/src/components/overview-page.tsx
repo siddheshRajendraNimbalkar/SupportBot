@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { Bot, DocumentItem, ApiKeyItem, Conversation } from "@/lib/types";
+import { Bot, DashboardOverview } from "@/lib/types";
 import { EmptyState, Loading, Notice, PageHead, RoundArrow } from "@/components/ui";
 import { Plus, Spark } from "@/components/icons";
 
-type RecentConversation = Conversation & { botId: string; botName: string };
+type RecentConversation = DashboardOverview["conversations"][number];
 
 function CountUp({ value }: { value: number }) {
   const [shown, setShown] = useState(0);
@@ -43,8 +43,9 @@ function greeting() {
 export default function OverviewPageClient() {
   const { token, user } = useAuth();
   const [bots, setBots] = useState<Bot[]>([]);
-  const [documents, setDocuments] = useState<DocumentItem[]>([]);
-  const [keys, setKeys] = useState<ApiKeyItem[]>([]);
+  const [documentCount, setDocumentCount] = useState(0);
+  const [processing, setProcessing] = useState(0);
+  const [keyCount, setKeyCount] = useState(0);
   const [conversations, setConversations] = useState<RecentConversation[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -53,24 +54,12 @@ export default function OverviewPageClient() {
     if (!token) return;
     (async () => {
       try {
-        const botPayload = await apiRequest<{ bots: Bot[] }>("/v1/admin/bots?limit=100&offset=0", token);
-        const botList = botPayload.bots ?? [];
-        setBots(botList);
-        const perBot = await Promise.all(botList.map(async (bot) => {
-          const [docs, apiKeys, convs] = await Promise.all([
-            apiRequest<{ documents: DocumentItem[] }>(`/v1/admin/bots/${bot.id}/documents?limit=100&offset=0`, token),
-            apiRequest<{ api_keys: ApiKeyItem[] }>(`/v1/admin/bots/${bot.id}/api-keys`, token),
-            apiRequest<{ conversations: Conversation[] }>(`/v1/admin/bots/${bot.id}/conversations?limit=5&offset=0`, token),
-          ]);
-          return {
-            docs: docs.documents ?? [],
-            keys: apiKeys.api_keys ?? [],
-            convs: (convs.conversations ?? []).map((c) => ({ ...c, botId: bot.id, botName: bot.name })),
-          };
-        }));
-        setDocuments(perBot.flatMap((item) => item.docs));
-        setKeys(perBot.flatMap((item) => item.keys));
-        setConversations(perBot.flatMap((item) => item.convs).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 5));
+        const overview = await apiRequest<DashboardOverview>("/v1/admin/dashboard/overview", token);
+        setBots(overview.bots ?? []);
+        setDocumentCount(overview.documents ?? 0);
+        setProcessing(overview.processing_documents ?? 0);
+        setKeyCount(overview.api_keys ?? 0);
+        setConversations(overview.conversations ?? []);
         setLoaded(true);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Unable to load dashboard data.");
@@ -82,7 +71,6 @@ export default function OverviewPageClient() {
   if (error) return <Notice type="error" message={error} />;
   if (!loaded) return <Loading />;
 
-  const processing = documents.filter((document) => document.status === "pending" || document.status === "processing").length;
   const repeats = Math.max(1, Math.ceil(6 / Math.max(bots.length, 1)));
   const marqueeNames = Array.from({ length: repeats }, () => bots).flat();
 
@@ -125,12 +113,12 @@ export default function OverviewPageClient() {
 
           <div className="stats">
             <div className="stat"><strong><CountUp value={bots.length} /></strong><span>Bots</span></div>
-            <div className="stat"><strong><CountUp value={documents.length} /></strong><span>Documents</span></div>
+            <div className="stat"><strong><CountUp value={documentCount} /></strong><span>Documents</span></div>
             <div className="stat">
               <strong><CountUp value={processing} /></strong>
               <span>{processing > 0 ? <i className="pulse" aria-hidden="true" /> : null}Processing</span>
             </div>
-            <div className="stat"><strong><CountUp value={keys.length} /></strong><span>API keys</span></div>
+            <div className="stat"><strong><CountUp value={keyCount} /></strong><span>API keys</span></div>
           </div>
 
           <div className="section-heading"><h2>Recent conversations</h2></div>
@@ -144,11 +132,11 @@ export default function OverviewPageClient() {
                 <Link
                   className="ledger-row"
                   key={conversation.id}
-                  href={`/dashboard/bots/${conversation.botId}/conversations/${conversation.id}`}
+                  href={`/dashboard/bots/${conversation.bot_id}/conversations/${conversation.id}`}
                 >
                   <div>
                     <div className="ledger-title mono">{conversation.session_id}</div>
-                    <div className="ledger-sub">{conversation.botName}</div>
+                    <div className="ledger-sub">{conversation.bot_name}</div>
                   </div>
                   <span className="ledger-meta">{new Date(conversation.created_at).toLocaleString()}</span>
                   <span />

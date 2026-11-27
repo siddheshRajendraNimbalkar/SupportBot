@@ -16,6 +16,7 @@ export default function APIKeysClientPage({ params }: { params: Promise<{ botId:
   const [origins, setOrigins] = useState("");
   const [secret, setSecret] = useState("");
   const [copied, setCopied] = useState(false);
+  const [botIdCopied, setBotIdCopied] = useState(false);
   const [currentOrigin, setCurrentOrigin] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -24,7 +25,6 @@ export default function APIKeysClientPage({ params }: { params: Promise<{ botId:
   useEffect(() => {
     const origin = window.location.origin;
     setCurrentOrigin(origin);
-    setOrigins((value) => value || origin);
   }, []);
   useEffect(() => {
     if (!token) return;
@@ -51,12 +51,11 @@ export default function APIKeysClientPage({ params }: { params: Promise<{ botId:
         }
       })
       .filter(Boolean);
-    // A blank origin field should still produce a usable key for this browser.
-    // Server-side-only keys can be created by API clients that explicitly send [].
-    const browserOrigin = currentOrigin || window.location.origin;
-    const allowedOrigins = configuredOrigins.length > 0
-      ? configuredOrigins
-      : [browserOrigin];
+    if (configuredOrigins.length === 0) {
+      setError("Enter the exact website origin where the widget will run, for example http://localhost:3001.");
+      return;
+    }
+    const allowedOrigins = configuredOrigins;
     try {
       const created = await apiRequest<{ key: string }>(
         `/v1/admin/bots/${botId}/api-keys`,
@@ -65,6 +64,7 @@ export default function APIKeysClientPage({ params }: { params: Promise<{ botId:
       );
       setSecret(created.key);
       setCopied(false);
+      setBotIdCopied(false);
       setName("");
       setOrigins("");
       reload();
@@ -83,12 +83,16 @@ export default function APIKeysClientPage({ params }: { params: Promise<{ botId:
         <section className="secret-panel" aria-live="polite">
           <h2>Copy your new key now</h2>
           <code>{secret}</code>
+          <div className="secret-bot-id"><span>Bot ID</span><code>{botId}</code></div>
           <div className="action-row">
             <button className="button" type="button" onClick={async () => { await navigator.clipboard.writeText(secret); setCopied(true); }}>
               {copied ? "Copied" : "Copy key"}
             </button>
+            <button className="button" type="button" onClick={async () => { await navigator.clipboard.writeText(botId); setBotIdCopied(true); }}>
+              {botIdCopied ? "Copied bot ID" : "Copy bot ID"}
+            </button>
           </div>
-          <small>This key can’t be shown again after you leave this page.</small>
+          <small>This key can’t be shown again after you leave this page. Keep the bot ID with it when configuring your widget.</small>
         </section>
       ) : null}
       <section className="split">
@@ -97,9 +101,10 @@ export default function APIKeysClientPage({ params }: { params: Promise<{ botId:
           <p>Keys let your website talk to this bot. Limit each one to the sites that should use it.</p>
         </div>
         <form className="panel form" onSubmit={create}>
+          <label>Bot ID<input value={botId} readOnly /></label>
           <label>Name (optional)<input value={name} maxLength={120} onChange={(event) => setName(event.target.value)} placeholder="Playground key" /></label>
-          <label>Allowed origins (one per line)<textarea rows={3} value={origins} onChange={(event) => setOrigins(event.target.value)} placeholder="https://app.example.com" /></label>
-          <p className="field-hint">The current dashboard origin is added automatically when this field is blank: <code>{currentOrigin}</code></p>
+          <label>Website origins for this key (one per line)<textarea rows={3} value={origins} onChange={(event) => setOrigins(event.target.value)} placeholder="http://localhost:3001" required /></label>
+          <p className="field-hint">Enter the origin where your widget will run. The dashboard is at <code>{currentOrigin || "…"}</code>; if your app runs on another port, add that app’s origin instead.</p>
           <div className="action-row"><button className="button primary" type="submit">Create key</button></div>
         </form>
       </section>

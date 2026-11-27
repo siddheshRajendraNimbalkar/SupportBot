@@ -3,6 +3,7 @@ package handlers
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -183,6 +184,24 @@ func (h *AdminHandler) ListBots(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"bots": items, "limit": limit, "offset": offset})
 }
 
+func (h *AdminHandler) GetDashboardOverview(c *gin.Context) {
+	tenantID, ok := tenantFromContext(c)
+	if !ok {
+		adminError(c, http.StatusUnauthorized, "unauthorized", "Authentication is required.")
+		return
+	}
+	overview, err := h.repository.GetDashboardOverview(c.Request.Context(), tenantID)
+	if err != nil {
+		adminError(c, http.StatusInternalServerError, "internal_error", "The dashboard could not be loaded.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"bots": json.RawMessage(overview.Bots), "documents": overview.Documents,
+		"processing_documents": overview.ProcessingDocuments,
+		"api_keys":             overview.APIKeys, "conversations": json.RawMessage(overview.Conversations),
+	})
+}
+
 func (h *AdminHandler) GetBot(c *gin.Context) {
 	tenantID, ok := tenantFromContext(c)
 	if !ok {
@@ -202,6 +221,52 @@ func (h *AdminHandler) GetBot(c *gin.Context) {
 		"id": tenantIDText(bot.ID), "name": bot.Name, "description": bot.Description,
 		"status": bot.Status, "created_at": bot.CreatedAt,
 	})
+}
+
+func (h *AdminHandler) GetBotStats(c *gin.Context) {
+	tenantID, ok := tenantFromContext(c)
+	if !ok {
+		adminError(c, http.StatusUnauthorized, "unauthorized", "Authentication is required.")
+		return
+	}
+	botID, ok := parseUUIDParam(c)
+	if !ok {
+		adminError(c, http.StatusBadRequest, "invalid_request", "The request is invalid.")
+		return
+	}
+	if _, ok := h.ensureBot(c, botID, tenantID); !ok {
+		return
+	}
+	stats, err := h.repository.GetBotReplyStats(c.Request.Context(), botID)
+	if err != nil {
+		adminError(c, http.StatusInternalServerError, "internal_error", "Bot reply statistics could not be loaded.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"answered": stats.Answered, "cached": stats.Cached, "fallback": stats.Fallback,
+		"greetings": stats.Greetings, "unanswered_questions": json.RawMessage(stats.UnansweredQuestions),
+	})
+}
+
+func (h *AdminHandler) ClearBotCache(c *gin.Context) {
+	tenantID, ok := tenantFromContext(c)
+	if !ok {
+		adminError(c, http.StatusUnauthorized, "unauthorized", "Authentication is required.")
+		return
+	}
+	botID, ok := parseUUIDParam(c)
+	if !ok {
+		adminError(c, http.StatusBadRequest, "invalid_request", "The request is invalid.")
+		return
+	}
+	if _, ok := h.ensureBot(c, botID, tenantID); !ok {
+		return
+	}
+	if err := h.repository.ClearQueryCache(c.Request.Context(), botID); err != nil {
+		adminError(c, http.StatusInternalServerError, "internal_error", "The cache could not be cleared.")
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 type updateBotRequest struct {
@@ -699,9 +764,12 @@ func (h *AdminHandler) ListConversations(c *gin.Context) {
 		adminError(c, http.StatusBadRequest, "invalid_request", "The request is invalid.")
 		return
 	}
-	conversations, err := h.repository.ListConversationsByBot(c.Request.Context(), generated.ListConversationsByBotParams{
-		BotID: botID, Limit: limit, Offset: offset,
-	})
+	search := strings.TrimSpace(c.Query("q"))
+	if len(search) > 200 {
+		adminError(c, http.StatusBadRequest, "invalid_request", "Search text is too long.")
+		return
+	}
+	conversations, total, err := h.repository.SearchConversationsByBot(c.Request.Context(), botID, search, limit, offset)
 	if err != nil {
 		adminError(c, http.StatusInternalServerError, "internal_error", "The request could not be completed.")
 		return
@@ -710,11 +778,12 @@ func (h *AdminHandler) ListConversations(c *gin.Context) {
 	for _, conversation := range conversations {
 		items = append(items, gin.H{
 			"id":         tenantIDText(conversation.ID),
-			"session_id": conversation.ExternalSessionID,
+			"session_id": conversation.SessionID,
 			"created_at": conversation.CreatedAt,
+			"preview":    conversation.Preview,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{"conversations": items, "limit": limit, "offset": offset})
+	c.JSON(http.StatusOK, gin.H{"conversations": items, "total": total, "limit": limit, "offset": offset})
 }
 
 func (h *AdminHandler) GetConversation(c *gin.Context) {
@@ -761,6 +830,9 @@ func (h *AdminHandler) GetConversation(c *gin.Context) {
 			"id":         tenantIDText(message.ID),
 			"role":       message.Role,
 			"content":    message.Content,
+			"reply_type": message.ReplyType,
+			"top_score":  message.TopScore,
+			"sources":    json.RawMessage(message.Sources),
 			"created_at": message.CreatedAt,
 		})
 	}
