@@ -12,6 +12,16 @@ npm run dev
 
 Open `http://localhost:3000`.
 
+## Run with Docker Compose
+
+From the repository root, build and start the dashboard with the API and its dependencies:
+
+```powershell
+docker compose up -d --build frontend
+```
+
+Open `http://localhost:3000`. The frontend container serves the production Next.js build and sends browser API requests to `http://localhost:8080`. Stop a local `npm run dev` server first if it already occupies port 3000. To use a different dashboard port, set `DASHBOARD_PORT`; also add that dashboard origin to `ADMIN_ALLOWED_ORIGINS` in the backend environment.
+
 ## Environment
 
 ```dotenv
